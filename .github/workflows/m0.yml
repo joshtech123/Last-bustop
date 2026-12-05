@@ -1,0 +1,89 @@
+name: M0
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.7.2
+  GODOT_BASE: https://github.com/godotengine/godot/releases/download/4.7.2-stable
+  GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+  TEMPLATES_SHA512: ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot
+        run: |
+          curl -sSLO "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "$GODOT_SHA512  Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" | sha512sum -c
+          unzip -q "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$RUNNER_TEMP/godot"
+          rm "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+
+      - name: Rule, touch and network tests
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/godot" --headless --path game --import
+          "$RUNNER_TEMP/godot" --headless --path game -s res://tests/sim_test.gd | tee sim.log
+          grep -q "SIM TESTS failures=0" sim.log
+          "$RUNNER_TEMP/godot" --headless --path game --resolution 1280x720 -s res://tests/ui_test.gd | tee ui.log
+          grep -q "UI TESTS failures=0" ui.log
+          python3 tools/net_test.py "$RUNNER_TEMP/godot" | tee net.log
+
+      - name: Install export templates
+        run: |
+          curl -sSL -o templates.tpz "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          echo "$TEMPLATES_SHA512  templates.tpz" | sha512sum -c
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          unzip -q -j templates.tpz 'templates/*' -d "$dest"
+          rm templates.tpz
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # A throwaway debug key, never committed. Cached so updates install over each other.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debug.keystore
+          key: m0-debug-keystore-v1
+
+      - name: Export Android APK and web build
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/debug.keystore"
+          if [ ! -f "$GODOT_ANDROID_KEYSTORE_DEBUG_PATH" ]; then
+            keytool -genkeypair -keystore "$GODOT_ANDROID_KEYSTORE_DEBUG_PATH" -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          mkdir -p ~/.config/godot build/web
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.7.tres
+          "$RUNNER_TEMP/godot" --headless --path game --export-debug Android ../build/last-bus-m0.apk
+          test -s build/last-bus-m0.apk
+          "$RUNNER_TEMP/godot" --headless --path game --export-release Web ../build/web/index.html
+          test -s build/web/index.html
+          (cd build/web && zip -qr ../last-bus-m0-web.zip .)
+          ls -l build/*.apk build/*.zip
+
+      - name: Publish test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          size=$(stat -c %s build/last-bus-m0.apk)
+          gh release create "m0-build-${GITHUB_RUN_NUMBER}" build/last-bus-m0.apk build/last-bus-m0-web.zip \
+            --prerelease --target "$GITHUB_SHA" --title "M0 test build ${GITHUB_RUN_NUMBER}" \
+            --notes "Technical test, not game content. Commit ${GITHUB_SHA::7}. APK size: ${size} bytes. Not yet verified on a phone."
