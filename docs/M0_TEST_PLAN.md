@@ -9,7 +9,8 @@
 | 200 ms round trip, 3% loss | state matches | Passed in cloud (simulated) |
 | 10 s data loss | same slot within 5 s of return | Passed in cloud (simulated) |
 | Server resources | recorded | 98 MB, about 2% of one cloud core, two clients, test room only |
-| APK builds | exists | See latest release |
+| APK builds | exists | Passed: build 1, 28.3 MB, arm64, debug-signed |
+| Web export | recorded | Builds; menu loads in desktop headless Chromium only. Phone browser: awaiting test |
 | APK installs and runs | on Infinix X6880 | Awaiting phone test |
 | Offline in airplane mode | playable | Awaiting phone test |
 | Frame rate, 30 FPS baseline | 10 min, p95 <= 34 ms, p99 <= 50 ms | Awaiting phone test |
